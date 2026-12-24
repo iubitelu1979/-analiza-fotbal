@@ -1,0 +1,26 @@
+name: Analiza Fotbal
+
+on:
+  workflow_dispatch:
+
+jobs:
+  analiza:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalare dependente
+        run: |
+          pip install playwright pandas openpyxl tzdata
+          playwright install chromium
+      - name: Ruleaza analiza
+        run: python analiza.py
+      - name: Salveaza Excel pentru descarcare pe telefon
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rezultate-Analiza-Fotbal
+          path: Analiza_Fotbal_*.xlsx
+          if-no-files-found: ignore
