@@ -2,6 +2,8 @@ name: Analiza Fotbal
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * *'
 
 jobs:
   analiza:
@@ -17,10 +19,25 @@ jobs:
           playwright install chromium
       - name: Ruleaza analiza
         run: python analiza.py
-      - name: Salveaza Excel pentru descarcare pe telefon
+      - name: Salveaza Excel pentru descarcare
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Rezultate-Analiza-Fotbal
           path: Analiza_Fotbal_*.xlsx
           if-no-files-found: ignore
+      - name: Trimite Excel pe Gmail
+        if: always()
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: https://gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.GMAIL_USER }}
+          password: ${{ secrets.GMAIL_PASS }}
+          subject: Analiza Fotbal Zilnica
+          to: ${{ secrets.GMAIL_USER }}
+          from: Analiza Fotbal Bot
+          body: Salut! Gasesti atasat fisierul Excel cu analiza meciurilor de astazi (doar meciurile cu cel putin un procentaj de 100%).
+          attachments: Analiza_Fotbal_*.xlsx
+          ignore_read_error: true
