@@ -1,41 +1,29 @@
 name: Analiza Fotbal
-
 on:
   workflow_dispatch:
   schedule:
     - cron: '0 5 * * *'
-
 jobs:
   analiza:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Instalare dependente
-        run: |
+      - run: |
           pip install playwright pandas openpyxl tzdata
           playwright install chromium
-      - name: Ruleaza analiza
-        run: python analiza.py
-      - name: Verifica daca exista Excel
-        id: check_excel
-        run: |
-          if ls Analiza_Fotbal_*.xlsx 1> /dev/null 2>&1; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-          fi
-      - name: Salveaza Excel pentru descarcare
-        if: steps.check_excel.outputs.exists == 'true'
+      - run: python analiza.py
+      - id: ck
+        run: test -f Analiza_Fotbal_*.xlsx && echo "ok=true" >> $GITHUB_OUTPUT || echo "ok=false" >> $GITHUB_OUTPUT
+      - if: steps.ck.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Rezultate-Analiza-Fotbal
           path: Analiza_Fotbal_*.xlsx
-      - name: Trimite Excel pe Gmail
-        if: steps.check_excel.outputs.exists == 'true'
+      - if: steps.ck.outputs.ok == 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -46,5 +34,5 @@ jobs:
           subject: Analiza Fotbal Zilnica
           to: ${{ secrets.GMAIL_USER }}
           from: Analiza Fotbal Bot
-          body: Salut! Gasesti atasat fisierul Excel cu analiza meciurilor de astazi (doar meciurile cu cel putin un procentaj de 100%).
+          body: Salut! Gasesti atasat fisierul Excel cu meciurile de 100% de astazi.
           attachments: Analiza_Fotbal_*.xlsx
