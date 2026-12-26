@@ -8,6 +8,7 @@ on:
 jobs:
   analiza:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,15 +20,22 @@ jobs:
           playwright install chromium
       - name: Ruleaza analiza
         run: python analiza.py
+      - name: Verifica daca exista Excel
+        id: check_excel
+        run: |
+          if ls Analiza_Fotbal_*.xlsx 1> /dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+          fi
       - name: Salveaza Excel pentru descarcare
-        if: always()
+        if: steps.check_excel.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Rezultate-Analiza-Fotbal
           path: Analiza_Fotbal_*.xlsx
-          if-no-files-found: ignore
       - name: Trimite Excel pe Gmail
-        if: always()
+        if: steps.check_excel.outputs.exists == 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -40,4 +48,3 @@ jobs:
           from: Analiza Fotbal Bot
           body: Salut! Gasesti atasat fisierul Excel cu analiza meciurilor de astazi (doar meciurile cu cel putin un procentaj de 100%).
           attachments: Analiza_Fotbal_*.xlsx
-          ignore_read_error: true
