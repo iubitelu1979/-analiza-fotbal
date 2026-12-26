@@ -25,19 +25,6 @@ def potriveste_echipa(nume_cautat, nume_pagina):
         return False
     return a in b or b in a or a[:5] == b[:5]
 
-def extrage_minut_primul_gol(page):
-    try:
-        randuri = page.locator("div[class*='incident'], div[data-testid*='incident']").all()
-        for r in randuri:
-            txt = r.inner_text(timeout=1000).strip()
-            if re.search(r"\b\d+\s*-\s*\d+\b", txt):
-                m_min = re.search(r"\b(\d+)(?:\+\d+)?'", txt)
-                if m_min:
-                    return int(m_min.group(1))
-    except Exception:
-        pass
-    return None
-
 def extrage_statistici_curente(page):
     stats = {
         "cornere_1": None, "cornere_2": None,
@@ -50,7 +37,7 @@ def extrage_statistici_curente(page):
     try:
         randuri = page.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all()
         for r in randuri:
-            linii = [x.strip() for x in r.inner_text(timeout=1000).split("\n") if x.strip()]
+            linii = [x.strip() for x in r.inner_text(timeout=500).split("\n") if x.strip()]
             if len(linii) >= 3:
                 v1, nume, v2 = linii[0], linii[1].lower(), linii[2]
                 if not (re.search(r"\d+", v1) and re.search(r"\d+", v2)):
@@ -71,11 +58,9 @@ def extrage_statistici_curente(page):
         pass
     return stats
 
-def analizeaza_partida_trecuta(context, url_meci, titlu_meci, nume_gazda_curenta, nume_oaspete_curent):
-    p = context.new_page()
+def analizeaza_partida_trecuta(page, url_meci, titlu_meci, nume_gazda_curenta, nume_oaspete_curent):
     date = {
         "meci": titlu_meci,
-        "min_primul_gol": None,
         "cornere_1r_tot": None,
         "cornere_meci_gazda": None,
         "cornere_meci_oaspete": None,
@@ -86,21 +71,18 @@ def analizeaza_partida_trecuta(context, url_meci, titlu_meci, nume_gazda_curenta
         "suturi_oaspete": None,
     }
     try:
-        p.goto(url_meci, wait_until="domcontentloaded", timeout=35000)
-        p.wait_for_selector("a[class*='participant__participantName']", timeout=25000)
-        p.wait_for_timeout(1200)
-        date["min_primul_gol"] = extrage_minut_primul_gol(p)
+        page.goto(url_meci, wait_until="domcontentloaded", timeout=15000)
+        page.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
 
-        echipe_meci = p.locator("a[class*='participant__participantName']").all_inner_texts()
+        echipe_meci = page.locator("a[class*='participant__participantName']").all_inner_texts()
         home_trecut = echipe_meci[0].strip() if len(echipe_meci) >= 2 else ""
         away_trecut = echipe_meci[1].strip() if len(echipe_meci) >= 2 else ""
 
-        btn_stats = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
+        btn_stats = page.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
         if btn_stats.count() > 0:
             btn_stats.click()
-            p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=25000)
-            p.wait_for_timeout(800)
-            st_meci = extrage_statistici_curente(p)
+            page.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
+            st_meci = extrage_statistici_curente(page)
 
             for nume_echipa, cheie_f, cheie_s, cheie_c in [
                 (nume_gazda_curenta, "faulturi_gazda", "suturi_gazda", "cornere_meci_gazda"),
@@ -115,12 +97,11 @@ def analizeaza_partida_trecuta(context, url_meci, titlu_meci, nume_gazda_curenta
                     date[cheie_s] = st_meci["suturi_2"]
                     date[cheie_c] = st_meci["cornere_2"]
 
-            btn_1r = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
+            btn_1r = page.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
             if btn_1r.count() > 0:
                 btn_1r.click()
-                p.wait_for_timeout(2500)
-                p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=25000)
-                st_1r = extrage_statistici_curente(p)
+                page.wait_for_timeout(700)
+                st_1r = extrage_statistici_curente(page)
                 if st_1r["cornere_1"] is not None and st_1r["cornere_2"] is not None:
                     date["cornere_1r_tot"] = st_1r["cornere_1"] + st_1r["cornere_2"]
                 if st_1r["are_galbene"] or st_1r["rosii_1"] > 0 or st_1r["rosii_2"] > 0:
@@ -129,8 +110,6 @@ def analizeaza_partida_trecuta(context, url_meci, titlu_meci, nume_gazda_curenta
                     date["cartonase_1r_tot"] = 0
     except Exception:
         pass
-    finally:
-        p.close()
     return date
 def calculeaza_procent_conditie(valori, tip, prag):
     valori_valide = [v for v in valori if v is not None]
@@ -163,15 +142,16 @@ def ruleaza():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Bucharest")
-        context.route("**/*", lambda route: route.abort() if route.request.resource_type in ["image", "font", "media"] else route.continue_())
+        context.route("**/*", lambda route: route.abort() if route.request.resource_type in ["image", "font", "media", "stylesheet"] else route.continue_())
         page = context.new_page()
+        page_meci = context.new_page()
 
         print("Deschid Flashscore...")
-        page.goto(baza_url + slash, wait_until="domcontentloaded", timeout=35000)
-        page.wait_for_selector("div[id^='g_1_']", timeout=35000)
+        page.goto(baza_url + slash, wait_until="domcontentloaded", timeout=25000)
+        page.wait_for_selector("div[id^='g_1_']", timeout=25000)
 
         try:
-            page.locator("#onetrust-accept-btn-handler").click(timeout=2000)
+            page.locator("#onetrust-accept-btn-handler").click(timeout=1500)
         except Exception:
             pass
 
@@ -183,8 +163,7 @@ def ruleaza():
                 butoane = page.locator("text=/arată meciuri/i").all()
                 for btn in butoane:
                     try:
-                        btn.click(timeout=300)
-                        page.wait_for_timeout(250)
+                        btn.click(timeout=200)
                     except Exception:
                         continue
             except Exception:
@@ -195,7 +174,7 @@ def ruleaza():
                     id_m = el.get_attribute("id")
                     if not id_m or id_m in meciuri_dict:
                         continue
-                    linii = [x.strip() for x in el.inner_text(timeout=400).split("\n") if x.strip()]
+                    linii = [x.strip() for x in el.inner_text(timeout=300).split("\n") if x.strip()]
                     if len(linii) < 3:
                         continue
                     m_ora = re.search(r"\b(\d{2}:\d{2})\b", linii[0])
@@ -216,27 +195,25 @@ def ruleaza():
                 except Exception:
                     continue
 
-            page.evaluate("window.scrollBy(0, 700)")
-            page.wait_for_timeout(350)
+            page.evaluate("window.scrollBy(0, 900)")
+            page.wait_for_timeout(200)
 
         meciuri_azi = list(meciuri_dict.values())
         print(f"Meciuri eligibile colectate după ora {ora_start}: {len(meciuri_azi)}\n")
-
         for idx, m in enumerate(meciuri_azi, 1):
             print(f"[{idx}/{len(meciuri_azi)}] Deschid H2H: {m['ora']} | {m['titlu']}")
             try:
-                page.goto(m["url_h2h"], wait_until="domcontentloaded", timeout=35000)
-                page.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=25000)
-                page.wait_for_timeout(1200)
+                page.goto(m["url_h2h"], wait_until="domcontentloaded", timeout=15000)
+                page.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=10000)
             except Exception:
-                print("  -> Sărit: pagina H2H nu s-a încărcat în 25 secunde.")
+                print("  -> Sărit: pagina H2H nu s-a încărcat.")
                 continue
 
             try:
                 butoane_mai_multe = page.locator("a:has-text('Arată mai multe meciuri'), button:has-text('Arată mai multe meciuri')").all()
                 if len(butoane_mai_multe) >= 3:
-                    butoane_mai_multe[-1].click(timeout=2000)
-                    page.wait_for_timeout(1500)
+                    butoane_mai_multe[-1].click(timeout=1000)
+                    page.wait_for_timeout(600)
             except Exception:
                 pass
 
@@ -261,7 +238,7 @@ def ruleaza():
                         if not href or "mid=" not in href or href in vazute:
                             continue
                         vazute.add(href)
-                        txt = a.inner_text(timeout=500).replace("\n", " ").strip()
+                        txt = a.inner_text(timeout=300).replace("\n", " ").strip()
                         url_full = href if href.startswith("http") else baza_url + href
                         rez.append((url_full, txt))
                     except Exception:
@@ -278,13 +255,10 @@ def ruleaza():
 
             print(f"  -> Analizez {len(linkuri_directe)} directe + {len(linkuri_gazde)} gazde + {len(linkuri_oaspeti)} oaspeți...")
 
-            date_directe = [analizeaza_partida_trecuta(context, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_directe]
-            date_gazde = [analizeaza_partida_trecuta(context, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_gazde]
-            date_oaspeti = [analizeaza_partida_trecuta(context, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_oaspeti]
+            date_directe = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_directe]
+            date_gazde = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_gazde]
+            date_oaspeti = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_oaspeti]
             toate_meciurile = date_directe + date_gazde + date_oaspeti
-
-            goluri_valide = [x for x in toate_meciurile if x["min_primul_gol"] is not None]
-            info_gol_rapid = f"Min. {min(goluri_valide, key=lambda x: x['min_primul_gol'])['min_primul_gol']} ({min(goluri_valide, key=lambda x: x['min_primul_gol'])['meci']})" if goluri_valide else "Fără gol înregistrat"
 
             c1r_h2h = [x["cornere_1r_tot"] for x in date_directe if x["cornere_1r_tot"] is not None]
             corn_meci_gazda_h2h = [x["cornere_meci_gazda"] for x in date_directe if x["cornere_meci_gazda"] is not None]
@@ -301,12 +275,6 @@ def ruleaza():
             fault_gazda_toate = [x["faulturi_gazda"] for x in (date_directe + date_gazde) if x["faulturi_gazda"] is not None]
             fault_oaspete_toate = [x["faulturi_oaspete"] for x in (date_directe + date_oaspeti) if x["faulturi_oaspete"] is not None]
 
-            tot_m = len(toate_meciurile)
-            fara_gol_10 = sum(1 for x in toate_meciurile if x["min_primul_gol"] is None or x["min_primul_gol"] > 10)
-            proc_fara_gol_10 = (fara_gol_10 / tot_m) * 100 if tot_m else 0
-            eticheta_10 = " [PESTE 90%]" if proc_fara_gol_10 >= PRAG_PROCENTUAL else ""
-            rez_fara_gol_10 = f"{proc_fara_gol_10:.0f}% ({fara_gol_10}/{tot_m} meciuri){eticheta_10}"
-
             sut_g_str = f"{min(sg_h2h)} / {max(sg_h2h)}" if sg_h2h else "N/A"
             sut_o_str = f"{min(so_h2h)} / {max(so_h2h)}" if so_h2h else "N/A"
             cart_1r_str = f"{min(cart1r_h2h)} / {max(cart1r_h2h)}" if cart1r_h2h else "N/A"
@@ -318,7 +286,6 @@ def ruleaza():
                 ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", calculeaza_procent_conditie(c1r_h2h, "sub", 8.5)],
                 [f"Total cornere meci {m['gazde']} - Peste 1,5 (Doar H2H)", calculeaza_procent_conditie(corn_meci_gazda_h2h, "peste", 1.5)],
                 [f"Total cornere meci {m['oaspeti']} - Peste 1,5 (Doar H2H)", calculeaza_procent_conditie(corn_meci_oaspete_h2h, "peste", 1.5)],
-                ["Fără gol înainte de minutul 10", rez_fara_gol_10],
                 [f"Total șuturi {m['gazde']} - Peste 7,5", calculeaza_procent_conditie(sut_gazda_toate, "peste", 7.5)],
                 [f"Total șuturi {m['oaspeti']} - Peste 7,5", calculeaza_procent_conditie(sut_oaspete_toate, "peste", 7.5)],
                 [f"Total faulturi {m['gazde']} - Peste 7,5", calculeaza_procent_conditie(fault_gazda_toate, "peste", 7.5)],
@@ -328,7 +295,6 @@ def ruleaza():
             tabel = pd.DataFrame([
                 ["Ora / Meci", f"{m['ora']} | {m['titlu']}"],
                 ["Meciuri analizate", f"{len(date_directe)} directe + {len(date_gazde)} gazde + {len(date_oaspeti)} oaspeți"],
-                ["Cel mai rapid gol (Toate)", info_gol_rapid],
                 ["Cornere 1R Min / Max (Doar H2H)", corn_1r_str],
                 ["Minim faulturi/meci (Doar H2H)", f"{m['gazde']}: {min(fg_h2h) if fg_h2h else 'N/A'} | {m['oaspeti']}: {min(fo_h2h) if fo_h2h else 'N/A'}"],
                 ["Șuturi Min / Max (Doar H2H)", f"{m['gazde']}: {sut_g_str} | {m['oaspeti']}: {sut_o_str}"],
