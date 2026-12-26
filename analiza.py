@@ -1,4 +1,4 @@
-import re, time
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -61,7 +61,7 @@ def proc(v, tip, pr):
     return f"{p:.0f}% ({ok}/{len(vv)} meciuri){' [PESTE 90%]' if p >= 90 else ''}"
 
 def ruleaza():
-    t0, ora_s, rap, sl = time.time(), acum().strftime("%H:%M"), [], chr(47)
+    ora_s, rap, sl = acum().strftime("%H:%M"), [], chr(47)
     baza = "https:" + sl + sl + "www.flashscore.ro"
     with sync_playwright() as pw:
         br = pw.chromium.launch(headless=True)
@@ -73,7 +73,7 @@ def ruleaza():
         try: pg.locator("#onetrust-accept-btn-handler").click(timeout=1000)
         except Exception: pass
         meciuri = {}
-        for _ in range(20):
+        for _ in range(25):
             for b in pg.locator("text=/arată meciuri/i").all():
                 try: b.click(timeout=120)
                 except Exception: pass
@@ -92,7 +92,6 @@ def ruleaza():
                 except Exception: pass
             pg.evaluate("window.scrollBy(0, 1000)"); pg.wait_for_timeout(120)
         for m in meciuri.values():
-            if (time.time() - t0) / 60 >= 42: break
             try:
                 pg.goto(m["h2h"], wait_until="domcontentloaded", timeout=8000)
                 pg.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=5000)
