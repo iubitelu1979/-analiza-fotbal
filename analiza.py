@@ -1,327 +1,136 @@
-import re
+import re, time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import pandas as pd
 from playwright.sync_api import sync_playwright
 
-MAX_INDIRECTE_PER_ECHIPA = 5
-PRAG_PROCENTUAL = 90.0
-FUS_ORAR = ZoneInfo("Europe/Bucharest")
+TZ = ZoneInfo("Europe/Bucharest")
+acum = lambda: datetime.now(TZ)
+pint = lambda t: int(re.findall(r"\d+", str(t))[0]) if re.findall(r"\d+", str(t)) else 0
 
-def acum_ro():
-    return datetime.now(FUS_ORAR)
+def match_team(a, b):
+    x, y = re.sub(r"[^a-z0-9]", "", a.lower()), re.sub(r"[^a-z0-9]", "", b.lower())
+    return bool(x and y and (x in y or y in x or x[:5] == y[:5]))
 
-def ora_curenta_str():
-    return acum_ro().strftime("%H:%M")
-
-def parseaza_int(text):
-    numere = re.findall(r"\d+", str(text))
-    return int(numere[0]) if numere else 0
-
-def potriveste_echipa(nume_cautat, nume_pagina):
-    a = re.sub(r"[^a-z0-9]", "", nume_cautat.lower())
-    b = re.sub(r"[^a-z0-9]", "", nume_pagina.lower())
-    if not a or not b:
-        return False
-    return a in b or b in a or a[:5] == b[:5]
-
-def extrage_statistici_curente(page):
-    stats = {
-        "cornere_1": None, "cornere_2": None,
-        "faulturi_1": None, "faulturi_2": None,
-        "suturi_1": None, "suturi_2": None,
-        "galbene_1": 0, "galbene_2": 0,
-        "rosii_1": 0, "rosii_2": 0,
-        "are_galbene": False,
-    }
+def get_stats(p):
+    s = {"c1": None, "c2": None, "f1": None, "f2": None, "s1": None, "s2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False}
     try:
-        randuri = page.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all()
-        for r in randuri:
-            linii = [x.strip() for x in r.inner_text(timeout=500).split("\n") if x.strip()]
-            if len(linii) >= 3:
-                v1, nume, v2 = linii[0], linii[1].lower(), linii[2]
-                if not (re.search(r"\d+", v1) and re.search(r"\d+", v2)):
-                    continue
-                n1, n2 = parseaza_int(v1), parseaza_int(v2)
-                if "cornere" in nume:
-                    stats["cornere_1"], stats["cornere_2"] = n1, n2
-                elif "faulturi" in nume:
-                    stats["faulturi_1"], stats["faulturi_2"] = n1, n2
-                elif "total șuturi" in nume or nume == "șuturi":
-                    stats["suturi_1"], stats["suturi_2"] = n1, n2
-                elif "cartonașe galbene" in nume:
-                    stats["galbene_1"], stats["galbene_2"] = n1, n2
-                    stats["are_galbene"] = True
-                elif "cartonașe roșii" in nume:
-                    stats["rosii_1"], stats["rosii_2"] = n1, n2
-    except Exception:
-        pass
-    return stats
+        for r in p.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all():
+            l = [x.strip() for x in r.inner_text(timeout=300).split("\n") if x.strip()]
+            if len(l) >= 3 and re.search(r"\d+", l[0]) and re.search(r"\d+", l[2]):
+                n1, nm, n2 = pint(l[0]), l[1].lower(), pint(l[2])
+                if "cornere" in nm: s["c1"], s["c2"] = n1, n2
+                elif "faulturi" in nm: s["f1"], s["f2"] = n1, n2
+                elif "total șuturi" in nm or nm == "șuturi": s["s1"], s["s2"] = n1, n2
+                elif "cartonașe galbene" in nm: s["g1"], s["g2"], s["ag"] = n1, n2, True
+                elif "cartonașe roșii" in nm: s["r1"], s["r2"] = n1, n2
+    except Exception: pass
+    return s
 
-def analizeaza_partida_trecuta(page, url_meci, titlu_meci, nume_gazda_curenta, nume_oaspete_curent):
-    date = {
-        "meci": titlu_meci,
-        "cornere_1r_tot": None,
-        "cornere_meci_gazda": None,
-        "cornere_meci_oaspete": None,
-        "cartonase_1r_tot": None,
-        "faulturi_gazda": None,
-        "faulturi_oaspete": None,
-        "suturi_gazda": None,
-        "suturi_oaspete": None,
-    }
+def scan_meci(p, url, gz, oa):
+    d = {"c1r": None, "cg": None, "co": None, "ca": None, "fg": None, "fo": None, "sg": None, "so": None}
     try:
-        page.goto(url_meci, wait_until="domcontentloaded", timeout=15000)
-        page.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
+        p.goto(url, wait_until="domcontentloaded", timeout=8000)
+        p.wait_for_selector("a[class*='participant__participantName']", timeout=4000)
+        ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
+        ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
+        bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
+        if bs.count() > 0:
+            bs.click()
+            p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=4000)
+            st = get_stats(p)
+            for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
+                if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
+                elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
+            b1 = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
+            if b1.count() > 0:
+                b1.click()
+                p.wait_for_timeout(350)
+                s1 = get_stats(p)
+                if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
+                if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
+                elif s1["c1"] is not None: d["ca"] = 0
+    except Exception: pass
+    return d
 
-        echipe_meci = page.locator("a[class*='participant__participantName']").all_inner_texts()
-        home_trecut = echipe_meci[0].strip() if len(echipe_meci) >= 2 else ""
-        away_trecut = echipe_meci[1].strip() if len(echipe_meci) >= 2 else ""
-
-        btn_stats = page.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
-        if btn_stats.count() > 0:
-            btn_stats.click()
-            page.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
-            st_meci = extrage_statistici_curente(page)
-
-            for nume_echipa, cheie_f, cheie_s, cheie_c in [
-                (nume_gazda_curenta, "faulturi_gazda", "suturi_gazda", "cornere_meci_gazda"),
-                (nume_oaspete_curent, "faulturi_oaspete", "suturi_oaspete", "cornere_meci_oaspete")
-            ]:
-                if potriveste_echipa(nume_echipa, home_trecut):
-                    date[cheie_f] = st_meci["faulturi_1"]
-                    date[cheie_s] = st_meci["suturi_1"]
-                    date[cheie_c] = st_meci["cornere_1"]
-                elif potriveste_echipa(nume_echipa, away_trecut):
-                    date[cheie_f] = st_meci["faulturi_2"]
-                    date[cheie_s] = st_meci["suturi_2"]
-                    date[cheie_c] = st_meci["cornere_2"]
-
-            btn_1r = page.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
-            if btn_1r.count() > 0:
-                btn_1r.click()
-                page.wait_for_timeout(700)
-                st_1r = extrage_statistici_curente(page)
-                if st_1r["cornere_1"] is not None and st_1r["cornere_2"] is not None:
-                    date["cornere_1r_tot"] = st_1r["cornere_1"] + st_1r["cornere_2"]
-                if st_1r["are_galbene"] or st_1r["rosii_1"] > 0 or st_1r["rosii_2"] > 0:
-                    date["cartonase_1r_tot"] = st_1r["galbene_1"] + st_1r["galbene_2"] + st_1r["rosii_1"] + st_1r["rosii_2"]
-                elif st_1r["cornere_1"] is not None:
-                    date["cartonase_1r_tot"] = 0
-    except Exception:
-        pass
-    return date
-def calculeaza_procent_conditie(valori, tip, prag):
-    valori_valide = [v for v in valori if v is not None]
-    if not valori_valide:
-        return "Date insuficiente"
-    n = len(valori_valide)
-    if tip == "sub":
-        reusite = sum(1 for v in valori_valide if v < prag)
-    else:
-        reusite = sum(1 for v in valori_valide if v > prag)
-    procent = (reusite / n) * 100
-    eticheta = " [PESTE 90%]" if procent >= PRAG_PROCENTUAL else ""
-    return f"{procent:.0f}% ({reusite}/{n} meciuri){eticheta}"
-
-def construieste_url_h2h(url_meci, baza_url):
-    full = url_meci if url_meci.startswith("http") else baza_url + url_meci
-    slash = chr(47)
-    if "?" in full:
-        parte1, parte2 = full.split("?", 1)
-        return parte1.rstrip(slash) + slash + "h2h" + slash + "total" + slash + "?" + parte2
-    return full.rstrip(slash) + slash + "h2h" + slash + "total" + slash
+def proc(v, tip, pr):
+    vv = [x for x in v if x is not None]
+    if not vv: return "Date insuficiente"
+    ok = sum(1 for x in vv if (x < pr if tip == "sub" else x > pr))
+    p = (ok / len(vv)) * 100
+    return f"{p:.0f}% ({ok}/{len(vv)} meciuri){' [PESTE 90%]' if p >= 90 else ''}"
 
 def ruleaza():
-    ora_start = ora_curenta_str()
-    print(f"=== Pornire analiză la ora {ora_start} (ora României) ===")
-    rapoarte_meciuri = []
-    slash = chr(47)
-    baza_url = "https:" + slash + slash + "www.flashscore.ro"
-
+    t0, ora_s, rap, sl = time.time(), acum().strftime("%H:%M"), [], chr(47)
+    baza = "https:" + sl + sl + "www.flashscore.ro"
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        context = browser.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Bucharest")
-        context.route("**/*", lambda route: route.abort() if route.request.resource_type in ["image", "font", "media", "stylesheet"] else route.continue_())
-        page = context.new_page()
-        page_meci = context.new_page()
-
-        print("Deschid Flashscore...")
-        page.goto(baza_url + slash, wait_until="domcontentloaded", timeout=25000)
-        page.wait_for_selector("div[id^='g_1_']", timeout=25000)
-
-        try:
-            page.locator("#onetrust-accept-btn-handler").click(timeout=1500)
-        except Exception:
-            pass
-
-        print("Scanez toată pagina și deschid toate competițiile ('arată meciuri')...")
-        meciuri_dict = {}
-
-        for pas in range(25):
-            try:
-                butoane = page.locator("text=/arată meciuri/i").all()
-                for btn in butoane:
-                    try:
-                        btn.click(timeout=200)
-                    except Exception:
-                        continue
-            except Exception:
-                pass
-
-            for el in page.locator("div[id^='g_1_']").all():
+        br = pw.chromium.launch(headless=True)
+        ctx = br.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Bucharest")
+        ctx.route("**/*", lambda r: r.abort() if r.request.resource_type in ["image", "font", "media", "stylesheet"] else r.continue_())
+        pg, pm = ctx.new_page(), ctx.new_page()
+        pg.goto(baza + sl, wait_until="domcontentloaded", timeout=20000)
+        pg.wait_for_selector("div[id^='g_1_']", timeout=20000)
+        try: pg.locator("#onetrust-accept-btn-handler").click(timeout=1000)
+        except Exception: pass
+        meciuri = {}
+        for _ in range(20):
+            for b in pg.locator("text=/arată meciuri/i").all():
+                try: b.click(timeout=120)
+                except Exception: pass
+            for el in pg.locator("div[id^='g_1_']").all():
                 try:
-                    id_m = el.get_attribute("id")
-                    if not id_m or id_m in meciuri_dict:
-                        continue
-                    linii = [x.strip() for x in el.inner_text(timeout=300).split("\n") if x.strip()]
-                    if len(linii) < 3:
-                        continue
-                    m_ora = re.search(r"\b(\d{2}:\d{2})\b", linii[0])
-                    if not m_ora:
-                        continue
-                    ora = m_ora.group(1)
-                    if ora < ora_start:
-                        continue
-                    gazde, oaspeti = linii[1], linii[2]
-                    href = el.locator("a").first.get_attribute("href")
-                    if not href:
-                        continue
-                    meciuri_dict[id_m] = {
-                        "ora": ora, "gazde": gazde, "oaspeti": oaspeti,
-                        "titlu": f"{gazde} - {oaspeti}",
-                        "url_h2h": construieste_url_h2h(href, baza_url)
-                    }
-                except Exception:
-                    continue
-
-            page.evaluate("window.scrollBy(0, 900)")
-            page.wait_for_timeout(200)
-
-        meciuri_azi = list(meciuri_dict.values())
-        print(f"Meciuri eligibile colectate după ora {ora_start}: {len(meciuri_azi)}\n")
-        for idx, m in enumerate(meciuri_azi, 1):
-            print(f"[{idx}/{len(meciuri_azi)}] Deschid H2H: {m['ora']} | {m['titlu']}")
+                    idm = el.get_attribute("id")
+                    if not idm or idm in meciuri: continue
+                    ln = [x.strip() for x in el.inner_text(timeout=200).split("\n") if x.strip()]
+                    mo = re.search(r"\b(\d{2}:\d{2})\b", ln[0]) if len(ln) >= 3 else None
+                    if not mo or mo.group(1) < ora_s: continue
+                    hf = el.locator("a").first.get_attribute("href")
+                    if hf:
+                        full = hf if hf.startswith("http") else baza + hf
+                        h2h = (full.split("?")[0].rstrip(sl) + sl + "h2h" + sl + "total" + sl + "?" + full.split("?", 1)[1]) if "?" in full else (full.rstrip(sl) + sl + "h2h" + sl + "total" + sl)
+                        meciuri[idm] = {"ora": mo.group(1), "g": ln[1], "o": ln[2], "t": f"{ln[1]} - {ln[2]}", "h2h": h2h}
+                except Exception: pass
+            pg.evaluate("window.scrollBy(0, 1000)"); pg.wait_for_timeout(120)
+        for m in meciuri.values():
+            if (time.time() - t0) / 60 >= 42: break
             try:
-                page.goto(m["url_h2h"], wait_until="domcontentloaded", timeout=15000)
-                page.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=10000)
-            except Exception:
-                print("  -> Sărit: pagina H2H nu s-a încărcat.")
-                continue
-
-            try:
-                butoane_mai_multe = page.locator("a:has-text('Arată mai multe meciuri'), button:has-text('Arată mai multe meciuri')").all()
-                if len(butoane_mai_multe) >= 3:
-                    butoane_mai_multe[-1].click(timeout=1000)
-                    page.wait_for_timeout(600)
-            except Exception:
-                pass
-
-            sectiuni = page.locator("div.h2h__section, div[class*='h2h__section']").all()
-            if len(sectiuni) < 3:
-                sectiuni = page.locator("div:has(> div:has-text('ULTIMELE MECIURI')), div:has(> div:has-text('MECIURI DIRECTE'))").all()
-
-            if len(sectiuni) < 3:
-                print(f"  -> Sărit: nu am găsit cele 3 tabele H2H (găsite: {len(sectiuni)}).")
-                continue
-
-            randuri_gazde = sectiuni[0].locator("a[href]").all()[:MAX_INDIRECTE_PER_ECHIPA]
-            randuri_oaspeti = sectiuni[1].locator("a[href]").all()[:MAX_INDIRECTE_PER_ECHIPA]
-            randuri_directe = sectiuni[2].locator("a[href]").all()
-
-            def extrage_linkuri(elemente_a):
-                rez = []
-                vazute = set()
-                for a in elemente_a:
-                    try:
-                        href = a.get_attribute("href")
-                        if not href or "mid=" not in href or href in vazute:
-                            continue
-                        vazute.add(href)
-                        txt = a.inner_text(timeout=300).replace("\n", " ").strip()
-                        url_full = href if href.startswith("http") else baza_url + href
-                        rez.append((url_full, txt))
-                    except Exception:
-                        continue
-                return rez
-
-            linkuri_directe = extrage_linkuri(randuri_directe)
-            linkuri_gazde = extrage_linkuri(randuri_gazde)
-            linkuri_oaspeti = extrage_linkuri(randuri_oaspeti)
-
-            if len(linkuri_directe) < 2:
-                print(f"  -> Sărit: doar {len(linkuri_directe)} meci(uri) directe.")
-                continue
-
-            print(f"  -> Analizez {len(linkuri_directe)} directe + {len(linkuri_gazde)} gazde + {len(linkuri_oaspeti)} oaspeți...")
-
-            date_directe = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_directe]
-            date_gazde = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_gazde]
-            date_oaspeti = [analizeaza_partida_trecuta(page_meci, u, t, m["gazde"], m["oaspeti"]) for u, t in linkuri_oaspeti]
-            toate_meciurile = date_directe + date_gazde + date_oaspeti
-
-            c1r_h2h = [x["cornere_1r_tot"] for x in date_directe if x["cornere_1r_tot"] is not None]
-            corn_meci_gazda_h2h = [x["cornere_meci_gazda"] for x in date_directe if x["cornere_meci_gazda"] is not None]
-            corn_meci_oaspete_h2h = [x["cornere_meci_oaspete"] for x in date_directe if x["cornere_meci_oaspete"] is not None]
-            fg_h2h = [x["faulturi_gazda"] for x in date_directe if x["faulturi_gazda"] is not None]
-            fo_h2h = [x["faulturi_oaspete"] for x in date_directe if x["faulturi_oaspete"] is not None]
-            sg_h2h = [x["suturi_gazda"] for x in date_directe if x["suturi_gazda"] is not None]
-            so_h2h = [x["suturi_oaspete"] for x in date_directe if x["suturi_oaspete"] is not None]
-            cart1r_h2h = [x["cartonase_1r_tot"] for x in date_directe if x["cartonase_1r_tot"] is not None]
-
-            cart1r_toate = [x["cartonase_1r_tot"] for x in toate_meciurile if x["cartonase_1r_tot"] is not None]
-            sut_gazda_toate = [x["suturi_gazda"] for x in (date_directe + date_gazde) if x["suturi_gazda"] is not None]
-            sut_oaspete_toate = [x["suturi_oaspete"] for x in (date_directe + date_oaspeti) if x["suturi_oaspete"] is not None]
-            fault_gazda_toate = [x["faulturi_gazda"] for x in (date_directe + date_gazde) if x["faulturi_gazda"] is not None]
-            fault_oaspete_toate = [x["faulturi_oaspete"] for x in (date_directe + date_oaspeti) if x["faulturi_oaspete"] is not None]
-
-            sut_g_str = f"{min(sg_h2h)} / {max(sg_h2h)}" if sg_h2h else "N/A"
-            sut_o_str = f"{min(so_h2h)} / {max(so_h2h)}" if so_h2h else "N/A"
-            cart_1r_str = f"{min(cart1r_h2h)} / {max(cart1r_h2h)}" if cart1r_h2h else "N/A"
-            corn_1r_str = f"{min(c1r_h2h)} / {max(c1r_h2h)}" if c1r_h2h else "N/A"
-
-            randuri_procente = [
-                ["Total cartonașe Repriza 1 - Peste 0,5", calculeaza_procent_conditie(cart1r_toate, "peste", 0.5)],
-                ["Total cartonașe Repriza 1 - Sub 2,5", calculeaza_procent_conditie(cart1r_toate, "sub", 2.5)],
-                ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", calculeaza_procent_conditie(c1r_h2h, "sub", 8.5)],
-                [f"Total cornere meci {m['gazde']} - Peste 1,5 (Doar H2H)", calculeaza_procent_conditie(corn_meci_gazda_h2h, "peste", 1.5)],
-                [f"Total cornere meci {m['oaspeti']} - Peste 1,5 (Doar H2H)", calculeaza_procent_conditie(corn_meci_oaspete_h2h, "peste", 1.5)],
-                [f"Total șuturi {m['gazde']} - Peste 7,5", calculeaza_procent_conditie(sut_gazda_toate, "peste", 7.5)],
-                [f"Total șuturi {m['oaspeti']} - Peste 7,5", calculeaza_procent_conditie(sut_oaspete_toate, "peste", 7.5)],
-                [f"Total faulturi {m['gazde']} - Peste 7,5", calculeaza_procent_conditie(fault_gazda_toate, "peste", 7.5)],
-                [f"Total faulturi {m['oaspeti']} - Peste 7,5", calculeaza_procent_conditie(fault_oaspete_toate, "peste", 7.5)],
+                pg.goto(m["h2h"], wait_until="domcontentloaded", timeout=8000)
+                pg.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=5000)
+            except Exception: continue
+            sec = pg.locator("div.h2h__section, div[class*='h2h__section']").all()
+            if len(sec) < 3: continue
+            lks = lambda s_el: list(dict.fromkeys([h if h.startswith("http") else baza + h for a in s_el.locator("a[href]").all() for h in [a.get_attribute("href")] if h and "mid=" in h]))
+            ld, lg, lo = lks(sec[2])[:5], lks(sec[0])[:5], lks(sec[1])[:5]
+            if len(ld) < 2: continue
+            dd = [scan_meci(pm, u, m["g"], m["o"]) for u in ld]
+            dg = [scan_meci(pm, u, m["g"], m["o"]) for u in lg]
+            do = [scan_meci(pm, u, m["g"], m["o"]) for u in lo]
+            tot = dd + dg + do
+            nz = lambda arr, k: [x[k] for x in arr if x[k] is not None]
+            mm = lambda a: f"{min(a)} / {max(a)}" if a else "N/A"
+            rnd = [
+                ["Total cartonașe Repriza 1 - Peste 0,5", proc(nz(tot, "ca"), "peste", 0.5)],
+                ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5)],
+                ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5)],
+                [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5)],
+                [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5)],
+                [f"Total șuturi {m['g']} - Peste 7,5", proc(nz(dd + dg, "sg"), "peste", 7.5)],
+                [f"Total șuturi {m['o']} - Peste 7,5", proc(nz(dd + do, "so"), "peste", 7.5)],
+                [f"Total faulturi {m['g']} - Peste 7,5", proc(nz(dd + dg, "fg"), "peste", 7.5)],
+                [f"Total faulturi {m['o']} - Peste 7,5", proc(nz(dd + do, "fo"), "peste", 7.5)],
             ]
-
-            tabel = pd.DataFrame([
-                ["Ora / Meci", f"{m['ora']} | {m['titlu']}"],
-                ["Meciuri analizate", f"{len(date_directe)} directe + {len(date_gazde)} gazde + {len(date_oaspeti)} oaspeți"],
-                ["Cornere 1R Min / Max (Doar H2H)", corn_1r_str],
-                ["Minim faulturi/meci (Doar H2H)", f"{m['gazde']}: {min(fg_h2h) if fg_h2h else 'N/A'} | {m['oaspeti']}: {min(fo_h2h) if fo_h2h else 'N/A'}"],
-                ["Șuturi Min / Max (Doar H2H)", f"{m['gazde']}: {sut_g_str} | {m['oaspeti']}: {sut_o_str}"],
-                ["Cartonașe 1R Min / Max (Doar H2H)", cart_1r_str],
-                ["--- PROCENTAJE CERINȚE ---", "----------------------------------------"],
-            ] + randuri_procente, columns=["Indicator", "Rezultat"])
-
-            print("\n" + tabel.to_string(index=False) + "\n" + "=" * 70)
-
-            are_100 = any(r[1].startswith("100%") for r in randuri_procente)
-            if are_100:
-                rapoarte_meciuri.append((m["titlu"], tabel))
-
-        browser.close()
-
-    if rapoarte_meciuri:
-        nume_fisier = f"Analiza_Fotbal_{acum_ro().strftime('%Y%m%d_%H%M')}.xlsx"
-        with pd.ExcelWriter(nume_fisier, engine="openpyxl") as writer:
-            for idx, (titlu, df) in enumerate(rapoarte_meciuri, 1):
-                nume_sheet = re.sub(r'[\\/*?:\[\]]', '', f"{idx}_{titlu}")[:31]
-                df.to_excel(writer, sheet_name=nume_sheet, index=False)
-                ws = writer.sheets[nume_sheet]
-                ws.column_dimensions["A"].width = 48
-                ws.column_dimensions["B"].width = 45
-        print(f"\nGATA! Salvate {len(rapoarte_meciuri)} meciuri în: {nume_fisier}")
-    else:
-        print("\nNu s-au găsit meciuri cu cel puțin un procentaj de 100%.")
+            if any(r[1].startswith("100%") for r in rnd):
+                df = pd.DataFrame([["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Cornere 1R Min / Max (Doar H2H)", mm(nz(dd, "c1r"))], ["Minim faulturi/meci (Doar H2H)", f"{m['g']}: {min(nz(dd,'fg')) if nz(dd,'fg') else 'N/A'} | {m['o']}: {min(nz(dd,'fo')) if nz(dd,'fo') else 'N/A'}"], ["Șuturi Min / Max (Doar H2H)", f"{m['g']}: {mm(nz(dd,'sg'))} | {m['o']}: {mm(nz(dd,'so'))}"], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd, columns=["Indicator", "Rezultat"])
+                rap.append((m["t"], df))
+        br.close()
+    if rap:
+        fn = f"Analiza_Fotbal_{acum().strftime('%Y%m%d_%H%M')}.xlsx"
+        with pd.ExcelWriter(fn, engine="openpyxl") as w:
+            for i, (tit, df) in enumerate(rap, 1):
+                ns = re.sub(r'[\\/*?:\[\]]', '', f"{i}_{tit}")[:31]
+                df.to_excel(w, sheet_name=ns, index=False)
+                w.sheets[ns].column_dimensions["A"].width = 48; w.sheets[ns].column_dimensions["B"].width = 45
+        print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
 if __name__ == "__main__":
     ruleaza()
