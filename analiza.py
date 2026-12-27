@@ -28,10 +28,20 @@ def get_stats(p):
     return s
 
 def scan_meci(p, url, gz, oa):
-    d = {"c1r": None, "cg": None, "co": None, "ca": None, "fg": None, "fo": None, "sg": None, "so": None}
+    d = {"c1r": None, "cg": None, "co": None, "ca": None, "fg": None, "fo": None, "ft": None, "sg": None, "so": None, "st": None, "g1r": None, "gtot": None}
     try:
         p.goto(url, wait_until="domcontentloaded", timeout=8000)
         p.wait_for_selector("a[class*='participant__participantName']", timeout=4000)
+        try:
+            sc = p.locator("div[class*='detailScore__wrapper']").first.inner_text(timeout=400)
+            nums = [int(x) for x in re.findall(r"\d+", sc)]
+            if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
+        except Exception: pass
+        try:
+            body_t = p.locator("div[class*='smv__verticalSections']").first.inner_text(timeout=400)
+            m_ht = re.search(r"1\.\s*REPRIZ[AĂ]\s*(\d+)\s*-\s*(\d+)", body_t, re.I)
+            if m_ht: d["g1r"] = int(m_ht.group(1)) + int(m_ht.group(2))
+        except Exception: pass
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
         bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
@@ -39,26 +49,34 @@ def scan_meci(p, url, gz, oa):
             bs.click()
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=4000)
             st = get_stats(p)
-            for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
-                if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
-                elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
-            b1 = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
-            if b1.count() > 0:
-                b1.click()
-                p.wait_for_timeout(350)
-                s1 = get_stats(p)
-                if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
-                if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
-                elif s1["c1"] is not None: d["ca"] = 0
+            fara_date = (st["c1"] == 0 and st["c2"] == 0 and st["g1"] == 0 and st["g2"] == 0 and st["f1"] is None)
+            if not fara_date:
+                if st["f1"] is not None and st["f2"] is not None: d["ft"] = st["f1"] + st["f2"]
+                if st["s1"] is not None and st["s2"] is not None: d["st"] = st["s1"] + st["s2"]
+                for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
+                    if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
+                    elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
+                b1 = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
+                if b1.count() > 0:
+                    b1.click()
+                    p.wait_for_timeout(350)
+                    s1 = get_stats(p)
+                    if s1["c1"] is not None and s1["c2"] is not None and not (s1["c1"] == 0 and s1["c2"] == 0 and not s1["ag"]):
+                        d["c1r"] = s1["c1"] + s1["c2"]
+                    if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0:
+                        d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
+                    elif s1["c1"] is not None and (s1["c1"] + s1["c2"]) > 0:
+                        d["ca"] = 0
     except Exception: pass
     return d
 
-def proc(v, tip, pr):
+def proc(v, tip, pr, total_cerut):
     vv = [x for x in v if x is not None]
-    if not vv: return "Date insuficiente"
+    if len(vv) < total_cerut:
+        return f"Date incomplete ({len(vv)}/{total_cerut} meciuri)"
     ok = sum(1 for x in vv if (x < pr if tip == "sub" else x > pr))
-    p = (ok / len(vv)) * 100
-    return f"{p:.0f}% ({ok}/{len(vv)} meciuri){' [PESTE 90%]' if p >= 90 else ''}"
+    p = (ok / total_cerut) * 100
+    return f"{p:.0f}% ({ok}/{total_cerut} meciuri){' [PESTE 90%]' if p >= 90 else ''}"
 
 def ruleaza():
     ora_s, rap, sl = acum().strftime("%H:%M"), [], chr(47)
@@ -100,7 +118,7 @@ def ruleaza():
             if len(sec) < 3: continue
             lks = lambda s_el: list(dict.fromkeys([h if h.startswith("http") else baza + h for a in s_el.locator("a[href]").all() for h in [a.get_attribute("href")] if h and "mid=" in h]))
             ld, lg, lo = lks(sec[2])[:5], lks(sec[0])[:5], lks(sec[1])[:5]
-            if len(ld) < 2: continue
+            if len(ld) < 5 or len(lg) < 5 or len(lo) < 5: continue
             dd = [scan_meci(pm, u, m["g"], m["o"]) for u in ld]
             dg = [scan_meci(pm, u, m["g"], m["o"]) for u in lg]
             do = [scan_meci(pm, u, m["g"], m["o"]) for u in lo]
@@ -108,15 +126,15 @@ def ruleaza():
             nz = lambda arr, k: [x[k] for x in arr if x[k] is not None]
             mm = lambda a: f"{min(a)} / {max(a)}" if a else "N/A"
             rnd = [
-                ["Total cartonașe Repriza 1 - Peste 0,5", proc(nz(tot, "ca"), "peste", 0.5)],
-                ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5)],
-                ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5)],
-                [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5)],
-                [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5)],
-                [f"Total șuturi {m['g']} - Peste 7,5", proc(nz(dd + dg, "sg"), "peste", 7.5)],
-                [f"Total șuturi {m['o']} - Peste 7,5", proc(nz(dd + do, "so"), "peste", 7.5)],
-                [f"Total faulturi {m['g']} - Peste 7,5", proc(nz(dd + dg, "fg"), "peste", 7.5)],
-                [f"Total faulturi {m['o']} - Peste 7,5", proc(nz(dd + do, "fo"), "peste", 7.5)],
+                ["Total goluri Repriza 1 - Sub 2,5", proc(nz(tot, "g1r"), "sub", 2.5, 15)],
+                ["Total goluri meci - Peste 0,5", proc(nz(tot, "gtot"), "peste", 0.5, 15)],
+                ["Total cartonașe Repriza 1 - Peste 0,5", proc(nz(tot, "ca"), "peste", 0.5, 15)],
+                ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5, 15)],
+                ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5, 5)],
+                [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5, 5)],
+                [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5, 5)],
+                ["Total șuturi meci - Peste 7,5", proc(nz(tot, "st"), "peste", 7.5, 15)],
+                ["Total faulturi meci - Peste 7,5", proc(nz(tot, "ft"), "peste", 7.5, 15)],
             ]
             if any(r[1].startswith("100%") for r in rnd):
                 df = pd.DataFrame([["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Cornere 1R Min / Max (Doar H2H)", mm(nz(dd, "c1r"))], ["Minim faulturi/meci (Doar H2H)", f"{m['g']}: {min(nz(dd,'fg')) if nz(dd,'fg') else 'N/A'} | {m['o']}: {min(nz(dd,'fo')) if nz(dd,'fo') else 'N/A'}"], ["Șuturi Min / Max (Doar H2H)", f"{m['g']}: {mm(nz(dd,'sg'))} | {m['o']}: {mm(nz(dd,'so'))}"], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd, columns=["Indicator", "Rezultat"])
