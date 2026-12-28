@@ -53,7 +53,7 @@ def scan_meci(p, url, gz, oa):
                 if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
-        p.goto(url_sub(url, "statistici/0"), wait_until="domcontentloaded", timeout=12000)
+        p.goto(url_sub(url, "sumar/statistici/0"), wait_until="domcontentloaded", timeout=12000)
         p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
         st = get_stats(p)
         if st["s1"] is not None or (st["c1"] is not None and (st["c1"] + st["c2"]) > 0):
@@ -62,7 +62,7 @@ def scan_meci(p, url, gz, oa):
             for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
                 if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
                 elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
-            p.goto(url_sub(url, "statistici/1"), wait_until="domcontentloaded", timeout=12000)
+            p.goto(url_sub(url, "sumar/statistici/1"), wait_until="domcontentloaded", timeout=12000)
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
             s1 = get_stats(p)
             if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
