@@ -16,7 +16,7 @@ def get_stats(p):
     s = {"c1": None, "c2": None, "f1": None, "f2": None, "s1": None, "s2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False}
     try:
         for r in p.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all():
-            l = [x.strip() for x in r.inner_text(timeout=300).split("\n") if x.strip()]
+            l = [x.strip() for x in r.inner_text(timeout=500).split("\n") if x.strip()]
             if len(l) >= 3 and re.search(r"\d+", l[0]) and re.search(r"\d+", l[2]):
                 n1, nm, n2 = pint(l[0]), l[1].lower(), pint(l[2])
                 if "cornere" in nm: s["c1"], s["c2"] = n1, n2
@@ -30,16 +30,16 @@ def get_stats(p):
 def scan_meci(p, url, gz, oa):
     d = {"c1r": None, "cg": None, "co": None, "ca": None, "fg": None, "fo": None, "ft": None, "sg": None, "so": None, "st": None, "g1r": None, "gtot": None}
     try:
-        p.goto(url, wait_until="domcontentloaded", timeout=8000)
-        p.wait_for_selector("a[class*='participant__participantName']", timeout=4000)
+        p.goto(url, wait_until="domcontentloaded", timeout=15000)
+        p.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
         try:
-            sc = p.locator("div[class*='detailScore__wrapper']").first.inner_text(timeout=400)
+            sc = p.locator("div[class*='detailScore__wrapper']").first.inner_text(timeout=800)
             nums = [int(x) for x in re.findall(r"\d+", sc)]
             if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
         except Exception: pass
         try:
-            body_t = p.locator("div[class*='smv__verticalSections']").first.inner_text(timeout=400)
-            m_ht = re.search(r"1\.\s*REPRIZ[AĂ]\s*(\d+)\s*-\s*(\d+)", body_t, re.I)
+            txt_pag = p.locator("body").inner_text(timeout=1000)
+            m_ht = re.search(r"1\.\s*REPRIZ[AĂ]\s*(\d+)\s*[-:]\s*(\d+)", txt_pag, re.I)
             if m_ht: d["g1r"] = int(m_ht.group(1)) + int(m_ht.group(2))
         except Exception: pass
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
@@ -47,7 +47,8 @@ def scan_meci(p, url, gz, oa):
         bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
         if bs.count() > 0:
             bs.click()
-            p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=4000)
+            p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
+            p.wait_for_timeout(700)
             st = get_stats(p)
             fara_date = (st["c1"] == 0 and st["c2"] == 0 and st["g1"] == 0 and st["g2"] == 0 and st["f1"] is None)
             if not fara_date:
@@ -59,7 +60,7 @@ def scan_meci(p, url, gz, oa):
                 b1 = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
                 if b1.count() > 0:
                     b1.click()
-                    p.wait_for_timeout(350)
+                    p.wait_for_timeout(1200)
                     s1 = get_stats(p)
                     if s1["c1"] is not None and s1["c2"] is not None and not (s1["c1"] == 0 and s1["c2"] == 0 and not s1["ag"]):
                         d["c1r"] = s1["c1"] + s1["c2"]
@@ -93,13 +94,13 @@ def ruleaza():
         meciuri = {}
         for _ in range(25):
             for b in pg.locator("text=/arată meciuri/i").all():
-                try: b.click(timeout=120)
+                try: b.click(timeout=150)
                 except Exception: pass
             for el in pg.locator("div[id^='g_1_']").all():
                 try:
                     idm = el.get_attribute("id")
                     if not idm or idm in meciuri: continue
-                    ln = [x.strip() for x in el.inner_text(timeout=200).split("\n") if x.strip()]
+                    ln = [x.strip() for x in el.inner_text(timeout=250).split("\n") if x.strip()]
                     mo = re.search(r"\b(\d{2}:\d{2})\b", ln[0]) if len(ln) >= 3 else None
                     if not mo or mo.group(1) < ora_s: continue
                     hf = el.locator("a").first.get_attribute("href")
@@ -108,11 +109,11 @@ def ruleaza():
                         h2h = (full.split("?")[0].rstrip(sl) + sl + "h2h" + sl + "total" + sl + "?" + full.split("?", 1)[1]) if "?" in full else (full.rstrip(sl) + sl + "h2h" + sl + "total" + sl)
                         meciuri[idm] = {"ora": mo.group(1), "g": ln[1], "o": ln[2], "t": f"{ln[1]} - {ln[2]}", "h2h": h2h}
                 except Exception: pass
-            pg.evaluate("window.scrollBy(0, 1000)"); pg.wait_for_timeout(120)
+            pg.evaluate("window.scrollBy(0, 1000)"); pg.wait_for_timeout(150)
         for m in meciuri.values():
             try:
-                pg.goto(m["h2h"], wait_until="domcontentloaded", timeout=8000)
-                pg.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=5000)
+                pg.goto(m["h2h"], wait_until="domcontentloaded", timeout=10000)
+                pg.wait_for_selector("div.h2h__section, div[class*='h2h__section']", timeout=6000)
             except Exception: continue
             sec = pg.locator("div.h2h__section, div[class*='h2h__section']").all()
             if len(sec) < 3: continue
