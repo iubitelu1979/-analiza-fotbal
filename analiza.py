@@ -17,6 +17,13 @@ def match_team(a, b):
     x, y = norm(a), norm(b)
     return bool(x and y and (x in y or y in x or x[:5] == y[:5]))
 
+def url_sub(url, sub):
+    sl = chr(47)
+    if "?" in url:
+        p1, p2 = url.split("?", 1)
+        return p1.rstrip(sl) + sl + sub.strip(sl) + sl + "?" + p2
+    return url.rstrip(sl) + sl + sub.strip(sl) + sl
+
 def get_stats(p):
     s = {"c1": None, "c2": None, "f1": None, "f2": None, "s1": None, "s2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False}
     try:
@@ -24,11 +31,11 @@ def get_stats(p):
             l = [x.strip() for x in r.inner_text(timeout=500).split("\n") if x.strip()]
             if len(l) >= 3 and re.search(r"\d+", l[0]) and re.search(r"\d+", l[2]):
                 n1, nm, n2 = pint(l[0]), l[1].lower(), pint(l[2])
-                if "cornere" in nm: s["c1"], s["c2"] = n1, n2
-                elif "faulturi" in nm: s["f1"], s["f2"] = n1, n2
-                elif "total șuturi" in nm or nm == "șuturi": s["s1"], s["s2"] = n1, n2
-                elif "cartonașe galbene" in nm: s["g1"], s["g2"], s["ag"] = n1, n2, True
-                elif "cartonașe roșii" in nm: s["r1"], s["r2"] = n1, n2
+                if "cornere" in nm or "corner" in nm: s["c1"], s["c2"] = n1, n2
+                elif "faulturi" in nm or "foul" in nm: s["f1"], s["f2"] = n1, n2
+                elif "total șuturi" in nm or nm == "șuturi" or "total shots" in nm: s["s1"], s["s2"] = n1, n2
+                elif "galbene" in nm or "yellow" in nm: s["g1"], s["g2"], s["ag"] = n1, n2, True
+                elif "roșii" in nm or "red" in nm: s["r1"], s["r2"] = n1, n2
     except Exception: pass
     return s
 
@@ -37,38 +44,30 @@ def scan_meci(p, url, gz, oa):
     try:
         p.goto(url, wait_until="domcontentloaded", timeout=15000)
         p.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
-        try:
-            sc = p.locator("div[class*='detailScore__wrapper']").first.inner_text(timeout=800)
-            nums = [int(x) for x in re.findall(r"\d+", sc)]
-            if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
-        except Exception: pass
-        try:
-            body_txt = p.locator("body").inner_text(timeout=800)
-            m1 = re.search(r"REPRIZA\s*1[\s\S]{0,120}?(\d+)\s*[-–]\s*(\d+)", body_txt, re.I)
-            if m1: d["g1r"] = int(m1.group(1)) + int(m1.group(2))
-        except Exception: pass
+        sc = p.locator("div[class*='detailScore__wrapper']").first.inner_text(timeout=800)
+        nums = [int(x) for x in re.findall(r"\d+", sc)]
+        if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
+        for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
+            if "REPRIZA 1" in h.upper() or "1ST HALF" in h.upper():
+                ns = [int(x) for x in re.findall(r"\d+", re.sub(r"REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
+                if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
-        bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('Statistici')").first
-        if bs.count() > 0:
-            bs.click()
+        p.goto(url_sub(url, "statistici/0"), wait_until="domcontentloaded", timeout=12000)
+        p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
+        st = get_stats(p)
+        if st["s1"] is not None or (st["c1"] is not None and (st["c1"] + st["c2"]) > 0):
+            if st["f1"] is not None and st["f2"] is not None: d["ft"] = st["f1"] + st["f2"]
+            if st["s1"] is not None and st["s2"] is not None: d["st"] = st["s1"] + st["s2"]
+            for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
+                if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
+                elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
+            p.goto(url_sub(url, "statistici/1"), wait_until="domcontentloaded", timeout=12000)
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
-            p.wait_for_timeout(700)
-            st = get_stats(p)
-            if st["s1"] is not None or (st["c1"] is not None and (st["c1"] + st["c2"]) > 0):
-                if st["f1"] is not None and st["f2"] is not None: d["ft"] = st["f1"] + st["f2"]
-                if st["s1"] is not None and st["s2"] is not None: d["st"] = st["s1"] + st["s2"]
-                for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
-                    if match_team(ne, ht): d[kf], d[ks], d[kc] = st["f1"], st["s1"], st["c1"]
-                    elif match_team(ne, at): d[kf], d[ks], d[kc] = st["f2"], st["s2"], st["c2"]
-                b1 = p.locator("a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
-                if b1.count() > 0:
-                    b1.click()
-                    p.wait_for_timeout(1000)
-                    s1 = get_stats(p)
-                    if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
-                    if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
-                    elif s1["c1"] is not None: d["ca"] = 0
+            s1 = get_stats(p)
+            if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
+            if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
+            elif s1["c1"] is not None: d["ca"] = 0
     except Exception: pass
     return d
 
@@ -85,16 +84,14 @@ def ruleaza():
     with sync_playwright() as pw:
         br = pw.chromium.launch(headless=True)
         ctx = br.new_context(viewport={"width": 1280, "height": 900}, timezone_id="Europe/Bucharest")
-        ctx.route("**/*", lambda r: r.abort() if r.request.resource_type in ["image", "font", "media"] else r.continue_())
+        ctx.route("**/*", lambda r: r.abort() if r.request.resource_type in ["image", "font", "media", "stylesheet"] else r.continue_())
         pg, pm = ctx.new_page(), ctx.new_page()
         pg.goto(baza + sl, wait_until="domcontentloaded", timeout=20000)
         pg.wait_for_selector("div[id^='g_1_']", timeout=20000)
-        try: pg.locator("#onetrust-accept-btn-handler").click(timeout=1000)
-        except Exception: pass
         meciuri = {}
         for _ in range(25):
             for b in pg.locator("text=/arată meciuri/i").all():
-                try: b.click(timeout=150)
+                try: b.click(force=True, timeout=150)
                 except Exception: pass
             for el in pg.locator("div[id^='g_1_']").all():
                 try:
@@ -106,8 +103,7 @@ def ruleaza():
                     hf = el.locator("a").first.get_attribute("href")
                     if hf:
                         full = hf if hf.startswith("http") else baza + hf
-                        h2h = (full.split("?")[0].rstrip(sl) + sl + "h2h" + sl + "total" + sl + "?" + full.split("?", 1)[1]) if "?" in full else (full.rstrip(sl) + sl + "h2h" + sl + "total" + sl)
-                        meciuri[idm] = {"ora": mo.group(1), "g": ln[1], "o": ln[2], "t": f"{ln[1]} - {ln[2]}", "h2h": h2h}
+                        meciuri[idm] = {"ora": mo.group(1), "g": ln[1], "o": ln[2], "t": f"{ln[1]} - {ln[2]}", "h2h": url_sub(full, "h2h/total")}
                 except Exception: pass
             pg.evaluate("window.scrollBy(0, 1000)"); pg.wait_for_timeout(150)
         for m in meciuri.values():
@@ -149,3 +145,4 @@ def ruleaza():
         print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
 if __name__ == "__main__": ruleaza()
+
