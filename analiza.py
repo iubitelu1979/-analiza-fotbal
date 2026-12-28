@@ -39,12 +39,13 @@ def scan_meci(p, url, gz, oa, e_direct):
             sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=1000)
             nums = [int(x) for x in re.findall(r"\d+", sc_all)]
             if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
-            if len(nums) >= 4: d["g1r"] = nums[2] + nums[3]
-            if d["g1r"] is None:
-                for h in p.locator("div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
-                    if "REPRIZA" in h.upper() or "HALF" in h.upper():
-                        ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
-                        if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
+            try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='smv__participantRow']", timeout=4000)
+            except Exception: pass
+            for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
+                if "REPRIZA" in h.upper() or "HALF" in h.upper():
+                    ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
+                    if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
+            if d["g1r"] is None and d["gtot"] == 0: d["g1r"] = 0
             ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
             ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
             bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI')").first
@@ -142,4 +143,3 @@ def ruleaza():
         print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
 if __name__ == "__main__": ruleaza()
-
