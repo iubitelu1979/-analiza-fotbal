@@ -43,10 +43,9 @@ def scan_meci(p, url, gz, oa):
             if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
         except Exception: pass
         try:
-            for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
-                if "REPRIZA 1" in h.upper():
-                    nums = [int(x) for x in re.findall(r"\d+", h.split("1")[-1])]
-                    if len(nums) >= 2: d["g1r"] = nums[0] + nums[1]; break
+            body_txt = p.locator("body").inner_text(timeout=800)
+            m1 = re.search(r"REPRIZA\s*1[\s\S]{0,40}?(\d+)\s*[-–]\s*(\d+)", body_txt, re.I)
+            if m1: d["g1r"] = int(m1.group(1)) + int(m1.group(2))
         except Exception: pass
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
@@ -56,7 +55,7 @@ def scan_meci(p, url, gz, oa):
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
             p.wait_for_timeout(700)
             st = get_stats(p)
-            if not (st["c1"] == 0 and st["c2"] == 0 and st["g1"] == 0 and st["g2"] == 0 and st["f1"] is None):
+            if st["s1"] is not None or (st["c1"] is not None and (st["c1"] + st["c2"]) > 0):
                 if st["f1"] is not None and st["f2"] is not None: d["ft"] = st["f1"] + st["f2"]
                 if st["s1"] is not None and st["s2"] is not None: d["st"] = st["s1"] + st["s2"]
                 for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
@@ -67,9 +66,9 @@ def scan_meci(p, url, gz, oa):
                     b1.click()
                     p.wait_for_timeout(1200)
                     s1 = get_stats(p)
-                    if s1["c1"] is not None and s1["c2"] is not None and not (s1["c1"] == 0 and s1["c2"] == 0 and not s1["ag"]): d["c1r"] = s1["c1"] + s1["c2"]
+                    if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
                     if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
-                    elif s1["c1"] is not None and (s1["c1"] + s1["c2"]) > 0: d["ca"] = 0
+                    elif s1["c1"] is not None: d["ca"] = 0
     except Exception: pass
     return d
 
@@ -150,4 +149,5 @@ def ruleaza():
         print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
 if __name__ == "__main__": ruleaza()
+
 
