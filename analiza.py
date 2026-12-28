@@ -1,4 +1,4 @@
-import re
+import re, unicodedata
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -8,8 +8,13 @@ TZ = ZoneInfo("Europe/Bucharest")
 acum = lambda: datetime.now(TZ)
 pint = lambda t: int(re.findall(r"\d+", str(t))[0]) if re.findall(r"\d+", str(t)) else 0
 
+def norm(s):
+    s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"\b(fc|cf|sc|ac|as|cd|ud|sd|rc|ca|cs|fk|sk|nk|bk|if|ik|afc|cfc)\b", "", s)
+    return re.sub(r"[^a-z0-9]", "", s)
+
 def match_team(a, b):
-    x, y = re.sub(r"[^a-z0-9]", "", a.lower()), re.sub(r"[^a-z0-9]", "", b.lower())
+    x, y = norm(a), norm(b)
     return bool(x and y and (x in y or y in x or x[:5] == y[:5]))
 
 def get_stats(p):
@@ -38,9 +43,10 @@ def scan_meci(p, url, gz, oa):
             if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
         except Exception: pass
         try:
-            txt_pag = p.locator("body").inner_text(timeout=1000)
-            m_ht = re.search(r"1\.\s*REPRIZ[AĂ]\s*(\d+)\s*[-:]\s*(\d+)", txt_pag, re.I)
-            if m_ht: d["g1r"] = int(m_ht.group(1)) + int(m_ht.group(2))
+            for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
+                if "REPRIZA 1" in h.upper():
+                    nums = [int(x) for x in re.findall(r"\d+", h.split("1")[-1])]
+                    if len(nums) >= 2: d["g1r"] = nums[0] + nums[1]; break
         except Exception: pass
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
@@ -50,8 +56,7 @@ def scan_meci(p, url, gz, oa):
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
             p.wait_for_timeout(700)
             st = get_stats(p)
-            fara_date = (st["c1"] == 0 and st["c2"] == 0 and st["g1"] == 0 and st["g2"] == 0 and st["f1"] is None)
-            if not fara_date:
+            if not (st["c1"] == 0 and st["c2"] == 0 and st["g1"] == 0 and st["g2"] == 0 and st["f1"] is None):
                 if st["f1"] is not None and st["f2"] is not None: d["ft"] = st["f1"] + st["f2"]
                 if st["s1"] is not None and st["s2"] is not None: d["st"] = st["s1"] + st["s2"]
                 for ne, kf, ks, kc in [(gz, "fg", "sg", "cg"), (oa, "fo", "so", "co")]:
@@ -62,19 +67,15 @@ def scan_meci(p, url, gz, oa):
                     b1.click()
                     p.wait_for_timeout(1200)
                     s1 = get_stats(p)
-                    if s1["c1"] is not None and s1["c2"] is not None and not (s1["c1"] == 0 and s1["c2"] == 0 and not s1["ag"]):
-                        d["c1r"] = s1["c1"] + s1["c2"]
-                    if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0:
-                        d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
-                    elif s1["c1"] is not None and (s1["c1"] + s1["c2"]) > 0:
-                        d["ca"] = 0
+                    if s1["c1"] is not None and s1["c2"] is not None and not (s1["c1"] == 0 and s1["c2"] == 0 and not s1["ag"]): d["c1r"] = s1["c1"] + s1["c2"]
+                    if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
+                    elif s1["c1"] is not None and (s1["c1"] + s1["c2"]) > 0: d["ca"] = 0
     except Exception: pass
     return d
 
 def proc(v, tip, pr, total_cerut):
     vv = [x for x in v if x is not None]
-    if len(vv) < total_cerut:
-        return f"Date incomplete ({len(vv)}/{total_cerut} meciuri)"
+    if len(vv) < total_cerut: return f"Date incomplete ({len(vv)}/{total_cerut} meciuri)"
     ok = sum(1 for x in vv if (x < pr if tip == "sub" else x > pr))
     p = (ok / total_cerut) * 100
     return f"{p:.0f}% ({ok}/{total_cerut} meciuri){' [PESTE 90%]' if p >= 90 else ''}"
@@ -120,9 +121,7 @@ def ruleaza():
             lks = lambda s_el: list(dict.fromkeys([h if h.startswith("http") else baza + h for a in s_el.locator("a[href]").all() for h in [a.get_attribute("href")] if h and "mid=" in h]))
             ld, lg, lo = lks(sec[2])[:5], lks(sec[0])[:5], lks(sec[1])[:5]
             if len(ld) < 5 or len(lg) < 5 or len(lo) < 5: continue
-            dd = [scan_meci(pm, u, m["g"], m["o"]) for u in ld]
-            dg = [scan_meci(pm, u, m["g"], m["o"]) for u in lg]
-            do = [scan_meci(pm, u, m["g"], m["o"]) for u in lo]
+            dd, dg, do = [scan_meci(pm, u, m["g"], m["o"]) for u in ld], [scan_meci(pm, u, m["g"], m["o"]) for u in lg], [scan_meci(pm, u, m["g"], m["o"]) for u in lo]
             tot = dd + dg + do
             nz = lambda arr, k: [x[k] for x in arr if x[k] is not None]
             mm = lambda a: f"{min(a)} / {max(a)}" if a else "N/A"
@@ -150,5 +149,5 @@ def ruleaza():
                 w.sheets[ns].column_dimensions["A"].width = 48; w.sheets[ns].column_dimensions["B"].width = 45
         print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
-if __name__ == "__main__":
-    ruleaza()
+if __name__ == "__main__": ruleaza()
+
