@@ -38,16 +38,14 @@ def scan_meci(p, url, gz, oa, e_direct):
         sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=700)
         nums = [int(x) for x in re.findall(r"\d+", sc_all)]
         if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
-        try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='smv__participantRow']", timeout=2500)
-        except Exception: pass
-        for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
+        for h in p.locator("div[class*='wcl-headerSection'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
             if "REPRIZA" in h.upper() or "HALF" in h.upper():
                 ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
                 if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
         if d["g1r"] is None and d["gtot"] == 0: d["g1r"] = 0
         ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
         ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
-        bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI')").first
+        bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('STATS'), button:has-text('STATS')").first
         if bs.count() > 0:
             bs.click(force=True)
             p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=7000)
@@ -57,7 +55,7 @@ def scan_meci(p, url, gz, oa, e_direct):
                 elif match_team(gz, at): d["cg"] = st["c2"]
                 if match_team(oa, ht): d["co"] = st["c1"]
                 elif match_team(oa, at): d["co"] = st["c2"]
-                b2 = p.locator("a[href*='statistici/2'], a:has-text('REPRIZA 2'), button:has-text('REPRIZA 2')").first
+                b2 = p.locator("a[href*='statistici/2'], a[href*='stats/2'], a:has-text('REPRIZA 2'), button:has-text('REPRIZA 2'), a:has-text('2ND HALF'), button:has-text('2ND HALF')").first
                 if b2.count() > 0:
                     href2 = b2.get_attribute("href")
                     if href2: p.goto(href2 if href2.startswith("http") else "https://flashscore.ro" + href2, wait_until="domcontentloaded", timeout=8000)
@@ -65,7 +63,7 @@ def scan_meci(p, url, gz, oa, e_direct):
                     p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
                     s2 = get_stats(p)
                     if s2["c1"] is not None and s2["c2"] is not None: d["c2r"] = s2["c1"] + s2["c2"]
-            b1 = p.locator("a[href*='statistici/1'], a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1')").first
+            b1 = p.locator("a[href*='statistici/1'], a[href*='stats/1'], a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1'), a:has-text('1ST HALF'), button:has-text('1ST HALF')").first
             if b1.count() > 0:
                 href1 = b1.get_attribute("href")
                 if href1: p.goto(href1 if href1.startswith("http") else "https://flashscore.ro" + href1, wait_until="domcontentloaded", timeout=8000)
@@ -97,7 +95,7 @@ def ruleaza():
         pg.wait_for_selector("div[id^='g_1_']", timeout=20000)
         meciuri = {}
         for _ in range(25):
-            for b in pg.locator("text=/arată meciuri/i").all():
+            for b in pg.locator("text=/arată meciuri|show more/i").all():
                 try: b.click(force=True, timeout=150)
                 except Exception: pass
             for el in pg.locator("div[id^='g_1_']").all():
