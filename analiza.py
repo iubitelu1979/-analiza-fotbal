@@ -21,7 +21,7 @@ def get_stats(p):
     s = {"c1": None, "c2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False}
     try:
         for r in p.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all():
-            l = [x.strip() for x in r.inner_text(timeout=500).split("\n") if x.strip()]
+            l = [x.strip() for x in r.inner_text(timeout=400).split("\n") if x.strip()]
             if len(l) >= 3 and re.search(r"\d+", l[0]) and re.search(r"\d+", l[2]):
                 n1, nm, n2 = pint(l[0]), l[1].lower(), pint(l[2])
                 if "cornere" in nm or "corner" in nm: s["c1"], s["c2"] = n1, n2
@@ -32,14 +32,14 @@ def get_stats(p):
 
 def scan_meci(p, url, gz, oa, e_direct):
     d = {"c1r": None, "c2r": None, "cg": None, "co": None, "ca": None, "g1r": None, "gtot": None}
-    for _ in range(2):
+    for _ in range(2 if e_direct else 1):
         try:
-            p.goto(url, wait_until="domcontentloaded", timeout=15000)
-            p.wait_for_selector("a[class*='participant__participantName']", timeout=10000)
-            sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=800)
+            p.goto(url, wait_until="domcontentloaded", timeout=12000)
+            p.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
+            sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=600)
             nums = [int(x) for x in re.findall(r"\d+", sc_all)]
             if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
-            try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection']", timeout=3000)
+            try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection']", timeout=2000)
             except Exception: pass
             for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
                 if "REPRIZA" in h.upper() or "HALF" in h.upper():
@@ -51,7 +51,7 @@ def scan_meci(p, url, gz, oa, e_direct):
             bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('STATS'), button:has-text('STATS')").first
             if bs.count() > 0:
                 bs.click(force=True)
-                p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=10000)
+                p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=7000)
                 if e_direct:
                     st = get_stats(p)
                     if match_team(gz, ht): d["cg"] = st["c1"]
@@ -61,23 +61,23 @@ def scan_meci(p, url, gz, oa, e_direct):
                     b2 = p.locator("a[href*='statistici/2'], a[href*='stats/2'], a:has-text('REPRIZA 2'), button:has-text('REPRIZA 2'), a:has-text('2ND HALF'), button:has-text('2ND HALF')").first
                     if b2.count() > 0:
                         href2 = b2.get_attribute("href")
-                        if href2: p.goto(href2 if href2.startswith("http") else "https://flashscore.ro" + href2, wait_until="domcontentloaded", timeout=10000)
+                        if href2: p.goto(href2 if href2.startswith("http") else "https://flashscore.ro" + href2, wait_until="domcontentloaded", timeout=8000)
                         else: b2.click(force=True)
-                        p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
+                        p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
                         s2 = get_stats(p)
                         if s2["c1"] is not None and s2["c2"] is not None: d["c2r"] = s2["c1"] + s2["c2"]
                 b1 = p.locator("a[href*='statistici/1'], a[href*='stats/1'], a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1'), a:has-text('1ST HALF'), button:has-text('1ST HALF')").first
                 if b1.count() > 0:
                     href1 = b1.get_attribute("href")
-                    if href1: p.goto(href1 if href1.startswith("http") else "https://flashscore.ro" + href1, wait_until="domcontentloaded", timeout=10000)
+                    if href1: p.goto(href1 if href1.startswith("http") else "https://flashscore.ro" + href1, wait_until="domcontentloaded", timeout=8000)
                     else: b1.click(force=True)
-                    p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=8000)
+                    p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
                     s1 = get_stats(p)
                     if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
                     if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
                     elif s1["c1"] is not None: d["ca"] = 0
                 if not e_direct or d["cg"] is not None: break
-        except Exception: p.wait_for_timeout(500)
+        except Exception: p.wait_for_timeout(300)
     return d
 def proc(v, tip, pr, total_cerut):
     vv = [x for x in v if x is not None]
