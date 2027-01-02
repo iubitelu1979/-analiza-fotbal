@@ -17,8 +17,14 @@ def match_team(a, b):
     x, y = norm(a), norm(b)
     return bool(x and y and (x in y or y in x or x[:5] == y[:5]))
 
+def calc_dep(txt):
+    m = re.search(r"(\d+)\s*\(\s*(\d+)\s*%\s*\)", str(txt))
+    if m and int(m.group(2)) > 0:
+        return round(int(m.group(1)) / (int(m.group(2)) / 100.0))
+    return None
+
 def get_stats(p):
-    s = {"c1": None, "c2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False}
+    s = {"c1": None, "c2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False, "dep": None}
     try:
         for r in p.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all():
             l = [x.strip() for x in r.inner_text(timeout=400).split("\n") if x.strip()]
@@ -27,56 +33,63 @@ def get_stats(p):
                 if "cornere" in nm or "corner" in nm: s["c1"], s["c2"] = n1, n2
                 elif "galbene" in nm or "yellow" in nm: s["g1"], s["g2"], s["ag"] = n1, n2, True
                 elif "roșii" in nm or "red" in nm: s["r1"], s["r2"] = n1, n2
+                elif "deposedări" in nm or "tackles" in nm:
+                    d1, d2 = calc_dep(l[0]), calc_dep(l[2])
+                    if d1 is not None and d2 is not None: s["dep"] = d1 + d2
     except Exception: pass
     return s
 
-def scan_meci(p, url, gz, oa, e_direct):
-    d = {"c1r": None, "c2r": None, "cg": None, "co": None, "ca": None, "g1r": None, "gtot": None}
-    for _ in range(2 if e_direct else 1):
+def scan_meci(p, url, gz, oa, mod):
+    d = {"c1r": None, "c2r": None, "cg": None, "co": None, "ca": None, "g1r": None, "gtot": None, "dep": None}
+    for _ in range(2 if mod > 0 else 1):
         try:
             p.goto(url, wait_until="domcontentloaded", timeout=12000)
             p.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
-            sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=600)
-            nums = [int(x) for x in re.findall(r"\d+", sc_all)]
-            if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
-            try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection']", timeout=2000)
-            except Exception: pass
-            for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
-                if "REPRIZA" in h.upper() or "HALF" in h.upper():
-                    ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
-                    if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
-            if d["g1r"] is None and d["gtot"] == 0: d["g1r"] = 0
+            if mod in (0, 1):
+                sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=600)
+                nums = [int(x) for x in re.findall(r"\d+", sc_all)]
+                if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
+                try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection']", timeout=2000)
+                except Exception: pass
+                for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
+                    if "REPRIZA" in h.upper() or "HALF" in h.upper():
+                        ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
+                        if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
+                if d["g1r"] is None and d["gtot"] == 0: d["g1r"] = 0
             ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
             ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
             bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('STATS'), button:has-text('STATS')").first
             if bs.count() > 0:
                 bs.click(force=True)
                 p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=7000)
-                if e_direct:
+                if mod in (1, 2):
                     st = get_stats(p)
-                    if match_team(gz, ht): d["cg"] = st["c1"]
-                    elif match_team(gz, at): d["cg"] = st["c2"]
-                    if match_team(oa, ht): d["co"] = st["c1"]
-                    elif match_team(oa, at): d["co"] = st["c2"]
-                    b2 = p.locator("a[href*='statistici/2'], a[href*='stats/2'], a:has-text('REPRIZA 2'), button:has-text('REPRIZA 2'), a:has-text('2ND HALF'), button:has-text('2ND HALF')").first
-                    if b2.count() > 0:
-                        href2 = b2.get_attribute("href")
-                        if href2: p.goto(href2 if href2.startswith("http") else "https://flashscore.ro" + href2, wait_until="domcontentloaded", timeout=8000)
-                        else: b2.click(force=True)
+                    d["dep"] = st["dep"]
+                    if mod == 1:
+                        if match_team(gz, ht): d["cg"] = st["c1"]
+                        elif match_team(gz, at): d["cg"] = st["c2"]
+                        if match_team(oa, ht): d["co"] = st["c1"]
+                        elif match_team(oa, at): d["co"] = st["c2"]
+                        b2 = p.locator("a[href*='statistici/2'], a[href*='stats/2'], a:has-text('REPRIZA 2'), button:has-text('REPRIZA 2'), a:has-text('2ND HALF'), button:has-text('2ND HALF')").first
+                        if b2.count() > 0:
+                            href2 = b2.get_attribute("href")
+                            if href2: p.goto(href2 if href2.startswith("http") else "https://flashscore.ro" + href2, wait_until="domcontentloaded", timeout=8000)
+                            else: b2.click(force=True)
+                            p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
+                            s2 = get_stats(p)
+                            if s2["c1"] is not None and s2["c2"] is not None: d["c2r"] = s2["c1"] + s2["c2"]
+                if mod in (0, 1):
+                    b1 = p.locator("a[href*='statistici/1'], a[href*='stats/1'], a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1'), a:has-text('1ST HALF'), button:has-text('1ST HALF')").first
+                    if b1.count() > 0:
+                        href1 = b1.get_attribute("href")
+                        if href1: p.goto(href1 if href1.startswith("http") else "https://flashscore.ro" + href1, wait_until="domcontentloaded", timeout=8000)
+                        else: b1.click(force=True)
                         p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
-                        s2 = get_stats(p)
-                        if s2["c1"] is not None and s2["c2"] is not None: d["c2r"] = s2["c1"] + s2["c2"]
-                b1 = p.locator("a[href*='statistici/1'], a[href*='stats/1'], a:has-text('REPRIZA 1'), button:has-text('REPRIZA 1'), a:has-text('1ST HALF'), button:has-text('1ST HALF')").first
-                if b1.count() > 0:
-                    href1 = b1.get_attribute("href")
-                    if href1: p.goto(href1 if href1.startswith("http") else "https://flashscore.ro" + href1, wait_until="domcontentloaded", timeout=8000)
-                    else: b1.click(force=True)
-                    p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=6000)
-                    s1 = get_stats(p)
-                    if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
-                    if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
-                    elif s1["c1"] is not None: d["ca"] = 0
-                if not e_direct or d["cg"] is not None: break
+                        s1 = get_stats(p)
+                        if s1["c1"] is not None and s1["c2"] is not None: d["c1r"] = s1["c1"] + s1["c2"]
+                        if s1["ag"] or s1["r1"] > 0 or s1["r2"] > 0: d["ca"] = s1["g1"] + s1["g2"] + s1["r1"] + s1["r2"]
+                        elif s1["c1"] is not None: d["ca"] = 0
+                if mod == 0 or (mod == 1 and d["cg"] is not None) or (mod == 2 and d["dep"] is not None): break
         except Exception: p.wait_for_timeout(300)
     return d
 def proc(v, tip, pr, total_cerut):
@@ -123,14 +136,18 @@ def ruleaza():
             sec = pg.locator("div.h2h__section, div[class*='h2h__section']").all()
             if len(sec) < 3: continue
             lks = lambda s_el: list(dict.fromkeys([h if h.startswith("http") else baza + h for a in s_el.locator("a[href]").all() for h in [a.get_attribute("href")] if h and "mid=" in h]))
-            ld, lg, lo = lks(sec[2])[:5], lks(sec[0])[:5], lks(sec[1])[:5]
-            if len(ld) < 3 or len(lg) < 5 or len(lo) < 5: continue
-            dd, dg, do = [scan_meci(pm, u, m["g"], m["o"], True) for u in ld], [scan_meci(pm, u, m["g"], m["o"], False) for u in lg], [scan_meci(pm, u, m["g"], m["o"], False) for u in lo]
+            ld6, lg, lo = lks(sec[2])[:6], lks(sec[0])[:5], lks(sec[1])[:5]
+            if len(ld6) < 3 or len(lg) < 5 or len(lo) < 5: continue
+            ld = ld6[:5]
+            dd = [scan_meci(pm, u, m["g"], m["o"], 1) for u in ld]
+            dd6 = dd + ([scan_meci(pm, ld6[5], m["g"], m["o"], 2)] if len(ld6) == 6 else [])
+            dg = [scan_meci(pm, u, m["g"], m["o"], 0) for u in lg]
+            do = [scan_meci(pm, u, m["g"], m["o"], 0) for u in lo]
             tot, nz, mm = dd + dg + do, lambda arr, k: [x[k] for x in arr if x[k] is not None], lambda a: f"{min(a)} / {max(a)}" if a else "N/A"
-            nd, nt = len(dd), len(tot)
-            rnd = [["Total goluri Repriza 1 - Sub 2,5", proc(nz(tot, "g1r"), "sub", 2.5, nt)], ["Total goluri meci - Peste 0,5", proc(nz(tot, "gtot"), "peste", 0.5, nt)], ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5, nt)], ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5, nd)], ["Total cornere Repriza 2 - Peste 1,5 (Doar H2H)", proc(nz(dd, "c2r"), "peste", 1.5, nd)], [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5, nd)], [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5, nd)]]
+            nd, nt, nd6 = len(dd), len(tot), len(dd6)
+            rnd = [["Total goluri Repriza 1 - Sub 2,5", proc(nz(tot, "g1r"), "sub", 2.5, nt)], ["Total goluri meci - Peste 0,5", proc(nz(tot, "gtot"), "peste", 0.5, nt)], ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5, nt)], ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5, nd)], ["Total cornere Repriza 2 - Peste 1,5 (Doar H2H)", proc(nz(dd, "c2r"), "peste", 1.5, nd)], [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5, nd)], [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5, nd)], ["Total deposedări meci - Peste 34,5 (Ultimele 6 H2H)", proc(nz(dd6, "dep"), "peste", 34.5, nd6)]]
             if any(r[1].startswith("100%") for r in rnd):
-                df = pd.DataFrame([["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Cornere 1R Min / Max (Doar H2H)", mm(nz(dd, "c1r"))], ["Cornere 2R Min / Max (Doar H2H)", mm(nz(dd, "c2r"))], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd, columns=["Indicator", "Rezultat"])
+                df = pd.DataFrame([["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Cornere 1R Min / Max (Doar H2H)", mm(nz(dd, "c1r"))], ["Cornere 2R Min / Max (Doar H2H)", mm(nz(dd, "c2r"))], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["Deposedări Total Min / Max (Ultimele 6 H2H)", mm(nz(dd6, "dep"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd, columns=["Indicator", "Rezultat"])
                 rap.append((m["t"], df))
         br.close()
     if rap:
