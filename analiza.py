@@ -24,7 +24,7 @@ def calc_dep(txt):
     return None
 
 def get_stats(p):
-    s = {"c1": None, "c2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False, "dep": None}
+    s = {"c1": None, "c2": None, "g1": 0, "g2": 0, "r1": 0, "r2": 0, "ag": False, "dep": None, "dep_raw": None, "dep_calc": None}
     try:
         for r in p.locator("div[data-testid='wcl-statistics'], div[class*='stat__row']").all():
             l = [x.strip() for x in r.inner_text(timeout=400).split("\n") if x.strip()]
@@ -35,20 +35,27 @@ def get_stats(p):
                 elif "roșii" in nm or "red" in nm: s["r1"], s["r2"] = n1, n2
                 elif "deposedări" in nm or "tackles" in nm:
                     d1, d2 = calc_dep(l[0]), calc_dep(l[2])
-                    if d1 is not None and d2 is not None: s["dep"] = d1 + d2
+                    if d1 is not None and d2 is not None:
+                        s["dep"] = d1 + d2
+                        s["dep_raw"] = f"{l[0]} + {l[2]}"
+                        s["dep_calc"] = f"{d1} + {d2} = {d1 + d2}"
     except Exception: pass
     return s
 
 def scan_meci(p, url, gz, oa, mod):
-    d = {"c1r": None, "c2r": None, "cg": None, "co": None, "ca": None, "g1r": None, "gtot": None, "dep": None}
+    d = {"c1r": None, "c2r": None, "cg": None, "co": None, "ca": None, "g1r": None, "gtot": None, "dep": None, "dep_raw": "N/A", "dep_calc": "Fără date", "titlu": url}
     for _ in range(2 if mod > 0 else 1):
         try:
             p.goto(url, wait_until="domcontentloaded", timeout=12000)
             p.wait_for_selector("a[class*='participant__participantName']", timeout=8000)
+            sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=600)
+            nums = [int(x) for x in re.findall(r"\d+", sc_all)]
+            if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
+            ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
+            ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
+            dt_t = p.locator("div[class*='duelParticipant__startTime']").first.inner_text(timeout=400).strip() if p.locator("div[class*='duelParticipant__startTime']").count() > 0 else ""
+            if len(nums) >= 2 and ht and at: d["titlu"] = f"{dt_t[:10]} | {ht} {nums[0]}-{nums[1]} {at}".strip(" |")
             if mod in (0, 1):
-                sc_all = p.locator("div[class*='detailScore']").first.inner_text(timeout=600)
-                nums = [int(x) for x in re.findall(r"\d+", sc_all)]
-                if len(nums) >= 2: d["gtot"] = nums[0] + nums[1]
                 try: p.wait_for_selector("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection']", timeout=2000)
                 except Exception: pass
                 for h in p.locator("div[class*='smv__incidentsHeader'], div[class*='wcl-headerSection'], div[class*='incidentsHeader'], div[class*='sectionHeader']").all_inner_texts():
@@ -56,15 +63,14 @@ def scan_meci(p, url, gz, oa, mod):
                         ns = [int(x) for x in re.findall(r"\d+", re.sub(r"1\.\s*REPRIZ[AĂ]|REPRIZA\s*1|1ST\s*HALF", "", h, flags=re.I))]
                         if len(ns) >= 2: d["g1r"] = ns[0] + ns[1]; break
                 if d["g1r"] is None and d["gtot"] == 0: d["g1r"] = 0
-            ech = p.locator("a[class*='participant__participantName']").all_inner_texts()
-            ht, at = (ech[0].strip(), ech[1].strip()) if len(ech) >= 2 else ("", "")
             bs = p.locator("a:has-text('STATISTICI'), button:has-text('STATISTICI'), a:has-text('STATS'), button:has-text('STATS')").first
             if bs.count() > 0:
                 bs.click(force=True)
                 p.wait_for_selector("div[data-testid='wcl-statistics'], div[class*='stat__row']", timeout=7000)
                 if mod in (1, 2):
                     st = get_stats(p)
-                    d["dep"] = st["dep"]
+                    if st["dep"] is not None:
+                        d["dep"], d["dep_raw"], d["dep_calc"] = st["dep"], st["dep_raw"], st["dep_calc"]
                     if mod == 1:
                         if match_team(gz, ht): d["cg"] = st["c1"]
                         elif match_team(gz, at): d["cg"] = st["c2"]
@@ -144,10 +150,12 @@ def ruleaza():
             dg = [scan_meci(pm, u, m["g"], m["o"], 0) for u in lg]
             do = [scan_meci(pm, u, m["g"], m["o"], 0) for u in lo]
             tot, nz, mm = dd + dg + do, lambda arr, k: [x[k] for x in arr if x[k] is not None], lambda a: f"{min(a)} / {max(a)}" if a else "N/A"
-            nd, nt, nd6 = len(dd), len(tot), len(dd6)
-            rnd = [["Total goluri Repriza 1 - Sub 2,5", proc(nz(tot, "g1r"), "sub", 2.5, nt)], ["Total goluri meci - Peste 0,5", proc(nz(tot, "gtot"), "peste", 0.5, nt)], ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5, nt)], ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5, nd)], ["Total cornere Repriza 2 - Peste 1,5 (Doar H2H)", proc(nz(dd, "c2r"), "peste", 1.5, nd)], [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5, nd)], [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5, nd)], ["Total deposedări meci - Peste 34,5 (Ultimele 6 H2H)", proc(nz(dd6, "dep"), "peste", 34.5, nd6)]]
+            nd, nt = len(dd), len(tot)
+            rnd = [["Total goluri Repriza 1 - Sub 2,5", proc(nz(tot, "g1r"), "sub", 2.5, nt)], ["Total cartonașe Repriza 1 - Sub 2,5", proc(nz(tot, "ca"), "sub", 2.5, nt)], ["Total cornere Repriza 1 - Sub 8,5 (Doar H2H)", proc(nz(dd, "c1r"), "sub", 8.5, nd)], ["Total cornere Repriza 2 - Peste 1,5 (Doar H2H)", proc(nz(dd, "c2r"), "peste", 1.5, nd)], [f"Total cornere meci {m['g']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "cg"), "peste", 1.5, nd)], [f"Total cornere meci {m['o']} - Peste 1,5 (Doar H2H)", proc(nz(dd, "co"), "peste", 1.5, nd)]]
             if any(r[1].startswith("100%") for r in rnd):
-                df = pd.DataFrame([["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Cornere 1R Min / Max (Doar H2H)", mm(nz(dd, "c1r"))], ["Cornere 2R Min / Max (Doar H2H)", mm(nz(dd, "c2r"))], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["Deposedări Total Min / Max (Ultimele 6 H2H)", mm(nz(dd6, "dep"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd, columns=["Indicator", "Rezultat"])
+                info = [["Ora / Meci", f"{m['ora']} | {m['t']}"], ["Meciuri analizate", f"{len(dd)} directe + {len(dg)} gazde + {len(do)} oaspeți"], ["Maxim cornere Repriza 1 (Doar H2H)", str(max(nz(dd, "c1r"))) if nz(dd, "c1r") else "N/A"], ["Minim cornere Repriza 2 (Doar H2H)", str(min(nz(dd, "c2r"))) if nz(dd, "c2r") else "N/A"], ["Cartonașe 1R Min / Max (Doar H2H)", mm(nz(dd, "ca"))], ["--- PROCENTAJE CERINȚE ---", "---"]] + rnd
+                dep_rows = [["", ""], ["--- DEPOSEDĂRI ULTIMELE 6 H2H ---", "Deposedări câștigate -> Total calculat"]] + [[x["titlu"], f"{x['dep_raw']} -> {x['dep_calc']}"] for x in dd6]
+                df = pd.DataFrame(info + dep_rows, columns=["Indicator", "Rezultat"])
                 rap.append((m["t"], df))
         br.close()
     if rap:
@@ -155,7 +163,7 @@ def ruleaza():
         with pd.ExcelWriter(fn, engine="openpyxl") as w:
             for i, (tit, df) in enumerate(rap, 1):
                 ns = "".join(c for c in f"{i}_{tit}" if c not in "\\/*?:")[:31]
-                df.to_excel(w, sheet_name=ns, index=False); w.sheets[ns].column_dimensions["A"].width = 48; w.sheets[ns].column_dimensions["B"].width = 45
+                df.to_excel(w, sheet_name=ns, index=False); w.sheets[ns].column_dimensions["A"].width = 48; w.sheets[ns].column_dimensions["B"].width = 48
         print(f"GATA! Salvate {len(rap)} meciuri in {fn}")
 
 if __name__ == "__main__": ruleaza()
